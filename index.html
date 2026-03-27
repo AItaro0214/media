@@ -269,6 +269,42 @@
         return (bytes / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
     }
 
+    // === File input helper: WORKERFS for large files, writeFile for small ===
+    const LARGE_FILE_THRESHOLD = 2 * 1024 * 1024 * 1024; // 2GB
+
+    async function mountInput(file) {
+        const ext = file.name.split('.').pop() || 'mp4';
+        const safeName = 'input.' + ext;
+
+        // Try WORKERFS for large files
+        if (file.size >= LARGE_FILE_THRESHOLD) {
+            const mountDir = '/mnt_' + Date.now();
+            try {
+                await ffmpeg.createDir(mountDir);
+                await ffmpeg.mount('WORKERFS', { files: [file] }, mountDir);
+                return { inputPath: mountDir + '/' + file.name, mountDir, mounted: true };
+            } catch (e) {
+                console.warn('WORKERFS mount failed, falling back to writeFile:', e);
+                try { await ffmpeg.unmount(mountDir); } catch(_) {}
+                try { await ffmpeg.deleteDir(mountDir); } catch(_) {}
+            }
+        }
+
+        // Default: read into memory and writeFile
+        const data = new Uint8Array(await file.arrayBuffer());
+        await ffmpeg.writeFile(safeName, data);
+        return { inputPath: safeName, mountDir: null, mounted: false };
+    }
+
+    async function cleanupInput(info) {
+        if (info.mounted && info.mountDir) {
+            try { await ffmpeg.unmount(info.mountDir); } catch(e) {}
+            try { await ffmpeg.deleteDir(info.mountDir); } catch(e) {}
+        } else if (info.inputPath) {
+            try { await ffmpeg.deleteFile(info.inputPath); } catch(e) {}
+        }
+    }
+
     function formatTime(sec) {
         const m = Math.floor(sec / 60);
         const s = Math.floor(sec % 60);
@@ -477,17 +513,12 @@
         const fmt = document.getElementById('fmt-audio').value;
         const bitrate = document.getElementById('bitrate-audio').value;
         audioOutputName = 'output.' + fmt;
-        const mountDir = '/input_audio';
-        let mounted = false;
+        let inputInfo = null;
 
         try {
-            // Mount file via WORKERFS (no full memory read needed for large files)
-            await ffmpeg.createDir(mountDir);
-            await ffmpeg.mount('WORKERFS', { files: [audioFile] }, mountDir);
-            mounted = true;
-            const inputPath = mountDir + '/' + audioFile.name;
+            inputInfo = await mountInput(audioFile);
 
-            const args = ['-i', inputPath, '-vn'];
+            const args = ['-i', inputInfo.inputPath, '-vn'];
             switch (fmt) {
                 case 'mp3': args.push('-acodec', 'libmp3lame', '-ab', bitrate + 'k'); break;
                 case 'wav': args.push('-acodec', 'pcm_s16le'); break;
@@ -519,10 +550,7 @@
             document.getElementById('res-audio').classList.add('visible');
             document.getElementById('dl-audio').style.display = 'none';
         } finally {
-            if (mounted) {
-                try { await ffmpeg.unmount(mountDir); } catch(e) {}
-                try { await ffmpeg.deleteDir(mountDir); } catch(e) {}
-            }
+            if (inputInfo) await cleanupInput(inputInfo);
             processing = false;
             btn.textContent = '変換開始';
             btn.disabled = false;
@@ -558,8 +586,7 @@
 
         const quality = document.querySelector('input[name="quality"]:checked').value;
         compressOutputName = 'output.mp4';
-        const mountDir = '/input_compress';
-        let mounted = false;
+        let inputInfo = null;
 
         const presets = {
             high:   { crf: '23', maxH: null,  preset: 'medium', audioBitrate: '128k' },
@@ -569,13 +596,9 @@
         const p = presets[quality];
 
         try {
-            // Mount file via WORKERFS (no full memory read needed for large files)
-            await ffmpeg.createDir(mountDir);
-            await ffmpeg.mount('WORKERFS', { files: [compressFile] }, mountDir);
-            mounted = true;
-            const inputPath = mountDir + '/' + compressFile.name;
+            inputInfo = await mountInput(compressFile);
 
-            const args = ['-i', inputPath, '-c:v', 'libx264', '-crf', p.crf, '-preset', p.preset];
+            const args = ['-i', inputInfo.inputPath, '-c:v', 'libx264', '-crf', p.crf, '-preset', p.preset];
             if (p.maxH) {
                 args.push('-vf', `scale=-2:'min(${p.maxH},ih)'`);
             }
@@ -603,10 +626,7 @@
             document.getElementById('res-compress').classList.add('visible');
             document.getElementById('dl-compress').style.display = 'none';
         } finally {
-            if (mounted) {
-                try { await ffmpeg.unmount(mountDir); } catch(e) {}
-                try { await ffmpeg.deleteDir(mountDir); } catch(e) {}
-            }
+            if (inputInfo) await cleanupInput(inputInfo);
             processing = false;
             btn.textContent = '圧縮開始';
             btn.disabled = false;
