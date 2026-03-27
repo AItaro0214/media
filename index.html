@@ -1,0 +1,635 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>動画ツール - ブラウザで動画変換・圧縮</title>
+    <script src="coi-serviceworker.js"></script>
+    <style>
+        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif;
+            background: #f5f7fa;
+            color: #1a1a2e;
+            min-height: 100vh;
+        }
+        .container { max-width: 720px; margin: 0 auto; padding: 24px 16px; }
+        header { text-align: center; margin-bottom: 32px; }
+        header h1 { font-size: 1.8rem; font-weight: 700; color: #2563eb; }
+        header p { color: #64748b; margin-top: 4px; font-size: 0.95rem; }
+        #status-bar {
+            text-align: center; padding: 10px; border-radius: 8px;
+            margin-bottom: 24px; font-size: 0.85rem; font-weight: 500;
+        }
+        #status-bar.loading { background: #fef3c7; color: #92400e; }
+        #status-bar.ready { background: #d1fae5; color: #065f46; }
+        #status-bar.error { background: #fee2e2; color: #991b1b; }
+
+        .tabs {
+            display: flex; gap: 4px; margin-bottom: 24px;
+            background: #e2e8f0; border-radius: 10px; padding: 4px;
+        }
+        .tab-btn {
+            flex: 1; padding: 10px 16px; border: none; border-radius: 8px;
+            background: transparent; cursor: pointer; font-size: 0.95rem;
+            font-weight: 600; color: #64748b; transition: all 0.2s;
+        }
+        .tab-btn.active { background: #fff; color: #2563eb; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+        .tab-content { display: none; }
+        .tab-content.active { display: block; }
+
+        .card {
+            background: #fff; border-radius: 12px; padding: 24px;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.08); margin-bottom: 16px;
+        }
+        .drop-zone {
+            border: 2px dashed #cbd5e1; border-radius: 10px; padding: 40px 20px;
+            text-align: center; cursor: pointer; transition: all 0.2s;
+            color: #94a3b8;
+        }
+        .drop-zone:hover, .drop-zone.drag-over {
+            border-color: #2563eb; background: #eff6ff; color: #2563eb;
+        }
+        .drop-zone .icon { font-size: 2.5rem; margin-bottom: 8px; display: block; }
+        .drop-zone input[type="file"] { display: none; }
+
+        .file-info {
+            display: none; padding: 12px 16px; background: #f8fafc;
+            border-radius: 8px; margin-top: 16px; font-size: 0.9rem; color: #475569;
+        }
+        .file-info.visible { display: block; }
+        .file-info .name { font-weight: 600; color: #1e293b; word-break: break-all; }
+        .file-info .size { color: #64748b; }
+
+        .options { margin-top: 20px; }
+        .options label { display: block; font-weight: 600; margin-bottom: 6px; font-size: 0.9rem; color: #334155; }
+        .options select, .options input[type="number"] {
+            width: 100%; padding: 10px 12px; border: 1px solid #e2e8f0;
+            border-radius: 8px; font-size: 0.95rem; background: #fff;
+            color: #1e293b; appearance: auto;
+        }
+        .option-row { margin-bottom: 16px; }
+
+        .radio-group { display: flex; flex-direction: column; gap: 8px; }
+        .radio-group label {
+            display: flex; align-items: center; gap: 8px; padding: 10px 14px;
+            border: 1px solid #e2e8f0; border-radius: 8px; cursor: pointer;
+            font-weight: 400; transition: all 0.15s;
+        }
+        .radio-group label:hover { border-color: #2563eb; }
+        .radio-group input[type="radio"]:checked + span { color: #2563eb; font-weight: 600; }
+        .radio-group label:has(input:checked) { border-color: #2563eb; background: #eff6ff; }
+
+        .btn {
+            display: inline-flex; align-items: center; justify-content: center;
+            padding: 12px 28px; border: none; border-radius: 8px;
+            font-size: 1rem; font-weight: 600; cursor: pointer;
+            transition: all 0.2s; width: 100%; margin-top: 20px;
+        }
+        .btn-primary { background: #2563eb; color: #fff; }
+        .btn-primary:hover:not(:disabled) { background: #1d4ed8; }
+        .btn-primary:disabled { background: #93c5fd; cursor: not-allowed; }
+        .btn-success { background: #059669; color: #fff; }
+        .btn-success:hover { background: #047857; }
+
+        .progress-area { display: none; margin-top: 20px; }
+        .progress-area.visible { display: block; }
+        .progress-bar-bg {
+            height: 8px; background: #e2e8f0; border-radius: 4px; overflow: hidden;
+        }
+        .progress-bar {
+            height: 100%; background: #2563eb; border-radius: 4px;
+            transition: width 0.3s; width: 0%;
+        }
+        .progress-text {
+            display: flex; justify-content: space-between;
+            font-size: 0.85rem; color: #64748b; margin-top: 6px;
+        }
+
+        .result-area { display: none; margin-top: 20px; }
+        .result-area.visible { display: block; }
+        .result-info {
+            background: #f0fdf4; border-radius: 8px; padding: 14px 16px;
+            margin-bottom: 12px; font-size: 0.9rem; color: #166534;
+        }
+
+        .log-area { margin-top: 16px; }
+        .log-toggle {
+            background: none; border: none; color: #64748b; cursor: pointer;
+            font-size: 0.85rem; text-decoration: underline;
+        }
+        .log-content {
+            display: none; margin-top: 8px; max-height: 200px; overflow-y: auto;
+            background: #1e293b; color: #e2e8f0; padding: 12px; border-radius: 8px;
+            font-family: 'Consolas', 'Monaco', monospace; font-size: 0.75rem;
+            white-space: pre-wrap; word-break: break-all;
+        }
+        .log-content.visible { display: block; }
+
+        .warning {
+            background: #fef3c7; color: #92400e; padding: 10px 14px;
+            border-radius: 8px; font-size: 0.85rem; margin-top: 12px;
+            display: none;
+        }
+        .warning.visible { display: block; }
+
+        @media (max-width: 480px) {
+            .container { padding: 16px 12px; }
+            header h1 { font-size: 1.4rem; }
+            .card { padding: 16px; }
+        }
+    </style>
+</head>
+<body>
+<div class="container">
+    <header>
+        <h1>動画ツール</h1>
+        <p>ブラウザで完結する動画変換・圧縮ツール</p>
+    </header>
+
+    <div id="status-bar" class="loading">FFmpeg を読み込み中...</div>
+
+    <div class="tabs">
+        <button class="tab-btn active" data-tab="audio">動画 → 音声変換</button>
+        <button class="tab-btn" data-tab="compress">動画圧縮</button>
+    </div>
+
+    <!-- Tab 1: Video to Audio -->
+    <div id="tab-audio" class="tab-content active">
+        <div class="card">
+            <div class="drop-zone" id="drop-audio">
+                <span class="icon">&#127909;</span>
+                動画ファイルをドラッグ&ドロップ<br>またはクリックして選択
+                <input type="file" id="file-audio" accept="video/*,audio/*,.mkv,.avi,.mov,.wmv,.flv,.webm,.ts,.m2ts,.mts">
+            </div>
+            <div class="file-info" id="info-audio">
+                <div class="name" id="name-audio"></div>
+                <div class="size" id="size-audio"></div>
+            </div>
+            <div class="warning" id="warn-audio">ファイルサイズが大きいため、処理に時間がかかる場合があります。推奨: 500MB以下</div>
+            <div class="options" id="opts-audio" style="display:none;">
+                <div class="option-row">
+                    <label for="fmt-audio">出力形式</label>
+                    <select id="fmt-audio">
+                        <option value="mp3">MP3</option>
+                        <option value="wav">WAV</option>
+                        <option value="aac">AAC</option>
+                        <option value="ogg">OGG</option>
+                    </select>
+                </div>
+                <div class="option-row" id="bitrate-row">
+                    <label for="bitrate-audio">ビットレート</label>
+                    <select id="bitrate-audio">
+                        <option value="128">128 kbps</option>
+                        <option value="192" selected>192 kbps</option>
+                        <option value="256">256 kbps</option>
+                        <option value="320">320 kbps</option>
+                    </select>
+                </div>
+                <button class="btn btn-primary" id="btn-audio" disabled>変換開始</button>
+            </div>
+            <div class="progress-area" id="prog-audio">
+                <div class="progress-bar-bg"><div class="progress-bar" id="bar-audio"></div></div>
+                <div class="progress-text">
+                    <span id="pct-audio">0%</span>
+                    <span id="time-audio"></span>
+                </div>
+            </div>
+            <div class="result-area" id="res-audio">
+                <div class="result-info" id="res-info-audio"></div>
+                <button class="btn btn-success" id="dl-audio">ダウンロード</button>
+            </div>
+            <div class="log-area">
+                <button class="log-toggle" id="log-toggle-audio">詳細ログを表示</button>
+                <div class="log-content" id="log-audio"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Tab 2: Video Compression -->
+    <div id="tab-compress" class="tab-content">
+        <div class="card">
+            <div class="drop-zone" id="drop-compress">
+                <span class="icon">&#128190;</span>
+                動画ファイルをドラッグ&ドロップ<br>またはクリックして選択
+                <input type="file" id="file-compress" accept="video/*,.mkv,.avi,.mov,.wmv,.flv,.webm,.ts,.m2ts,.mts">
+            </div>
+            <div class="file-info" id="info-compress">
+                <div class="name" id="name-compress"></div>
+                <div class="size" id="size-compress"></div>
+            </div>
+            <div class="warning" id="warn-compress">ファイルサイズが大きいため、処理に時間がかかる場合があります。推奨: 500MB以下</div>
+            <div class="options" id="opts-compress" style="display:none;">
+                <div class="option-row">
+                    <label>画質プリセット</label>
+                    <div class="radio-group">
+                        <label><input type="radio" name="quality" value="high"><span>高画質 — 元の解像度、軽い圧縮</span></label>
+                        <label><input type="radio" name="quality" value="medium" checked><span>標準 — 720p上限、バランス重視</span></label>
+                        <label><input type="radio" name="quality" value="low"><span>低画質 — 480p上限、最小サイズ</span></label>
+                    </div>
+                </div>
+                <button class="btn btn-primary" id="btn-compress" disabled>圧縮開始</button>
+            </div>
+            <div class="progress-area" id="prog-compress">
+                <div class="progress-bar-bg"><div class="progress-bar" id="bar-compress"></div></div>
+                <div class="progress-text">
+                    <span id="pct-compress">0%</span>
+                    <span id="time-compress"></span>
+                </div>
+            </div>
+            <div class="result-area" id="res-compress">
+                <div class="result-info" id="res-info-compress"></div>
+                <button class="btn btn-success" id="dl-compress">ダウンロード</button>
+            </div>
+            <div class="log-area">
+                <button class="log-toggle" id="log-toggle-compress">詳細ログを表示</button>
+                <div class="log-content" id="log-compress"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+(async function() {
+    // === State ===
+    let ffmpeg = null;
+    let audioFile = null;
+    let compressFile = null;
+    let audioBlob = null;
+    let compressBlob = null;
+    let audioOutputName = '';
+    let compressOutputName = '';
+    let processing = false;
+
+    // === Helpers ===
+    function formatSize(bytes) {
+        if (bytes < 1024) return bytes + ' B';
+        if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+        if (bytes < 1024 * 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+        return (bytes / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+    }
+
+    function formatTime(sec) {
+        const m = Math.floor(sec / 60);
+        const s = Math.floor(sec % 60);
+        return m > 0 ? `${m}分${s}秒` : `${s}秒`;
+    }
+
+    async function toBlobURL(url, mimeType) {
+        const resp = await fetch(url);
+        const blob = await resp.blob();
+        return URL.createObjectURL(new Blob([blob], { type: mimeType }));
+    }
+
+    async function toBlobURLPatched(url, mimeType, patcher) {
+        const resp = await fetch(url);
+        let text = await resp.text();
+        if (patcher) text = patcher(text);
+        return URL.createObjectURL(new Blob([text], { type: mimeType }));
+    }
+
+    // === FFmpeg Loading ===
+    const BASE_FFMPEG = 'https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist/umd';
+    const BASE_CORE_ST = 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/umd';
+    const BASE_CORE_MT = 'https://cdn.jsdelivr.net/npm/@ffmpeg/core-mt@0.12.6/dist/umd';
+
+    const statusBar = document.getElementById('status-bar');
+
+    async function loadFFmpeg() {
+        statusBar.textContent = 'FFmpeg を読み込み中... (初回は数十秒かかります)';
+        statusBar.className = 'loading';
+
+        try {
+            // Load FFmpeg wrapper
+            const ffmpegBlobURL = await toBlobURLPatched(
+                `${BASE_FFMPEG}/ffmpeg.js`, 'text/javascript',
+                (js) => js.replace(/new URL\(e\.p\+e\.u\(814\),e\.b\)/g, 'r.workerLoadURL')
+            );
+            await import(ffmpegBlobURL);
+
+            ffmpeg = new FFmpegWASM.FFmpeg();
+
+            // Progress & log handlers
+            ffmpeg.on('progress', ({ progress }) => {
+                if (!processing) return;
+                const pct = Math.max(0, Math.min(100, Math.round(progress * 100)));
+                updateProgress(pct);
+            });
+
+            ffmpeg.on('log', ({ message }) => {
+                appendLog(message);
+            });
+
+            const workerLoadURL = await toBlobURL(`${BASE_FFMPEG}/814.ffmpeg.js`, 'text/javascript');
+
+            let multiThread = false;
+            if (window.crossOriginIsolated) {
+                try {
+                    statusBar.textContent = 'FFmpeg を読み込み中... (マルチスレッドモード)';
+                    await ffmpeg.load({
+                        workerLoadURL,
+                        coreURL: await toBlobURL(`${BASE_CORE_MT}/ffmpeg-core.js`, 'text/javascript'),
+                        wasmURL: await toBlobURL(`${BASE_CORE_MT}/ffmpeg-core.wasm`, 'application/wasm'),
+                        workerURL: await toBlobURL(`${BASE_CORE_MT}/ffmpeg-core.worker.js`, 'application/javascript'),
+                    });
+                    multiThread = true;
+                } catch (e) {
+                    console.warn('Multi-thread load failed, falling back to single-thread:', e);
+                    ffmpeg = new FFmpegWASM.FFmpeg();
+                    ffmpeg.on('progress', ({ progress }) => {
+                        if (!processing) return;
+                        updateProgress(Math.max(0, Math.min(100, Math.round(progress * 100))));
+                    });
+                    ffmpeg.on('log', ({ message }) => appendLog(message));
+                }
+            }
+
+            if (!multiThread) {
+                statusBar.textContent = 'FFmpeg を読み込み中... (シングルスレッドモード)';
+                await ffmpeg.load({
+                    workerLoadURL,
+                    coreURL: await toBlobURL(`${BASE_CORE_ST}/ffmpeg-core.js`, 'text/javascript'),
+                    wasmURL: await toBlobURL(`${BASE_CORE_ST}/ffmpeg-core.wasm`, 'application/wasm'),
+                });
+            }
+
+            const mode = multiThread ? 'マルチスレッド' : 'シングルスレッド';
+            statusBar.textContent = `準備完了 (${mode}モード)`;
+            statusBar.className = 'ready';
+
+            document.getElementById('btn-audio').disabled = !audioFile;
+            document.getElementById('btn-compress').disabled = !compressFile;
+
+        } catch (err) {
+            console.error('FFmpeg load error:', err);
+            statusBar.textContent = 'FFmpegの読み込みに失敗しました。ページを再読み込みしてください。';
+            statusBar.className = 'error';
+        }
+    }
+
+    // === Progress tracking ===
+    let activeTab = 'audio';
+    let startTime = 0;
+
+    function updateProgress(pct) {
+        const barId = activeTab === 'audio' ? 'bar-audio' : 'bar-compress';
+        const pctId = activeTab === 'audio' ? 'pct-audio' : 'pct-compress';
+        const timeId = activeTab === 'audio' ? 'time-audio' : 'time-compress';
+        document.getElementById(barId).style.width = pct + '%';
+        document.getElementById(pctId).textContent = pct + '%';
+        const elapsed = (Date.now() - startTime) / 1000;
+        document.getElementById(timeId).textContent = '経過: ' + formatTime(elapsed);
+    }
+
+    function appendLog(msg) {
+        const logId = activeTab === 'audio' ? 'log-audio' : 'log-compress';
+        const el = document.getElementById(logId);
+        el.textContent += msg + '\n';
+        el.scrollTop = el.scrollHeight;
+    }
+
+    // === Tab switching ===
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            if (processing) return;
+            document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            const tab = btn.dataset.tab;
+            document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+            document.getElementById('tab-' + tab).classList.add('active');
+        });
+    });
+
+    // === File handling ===
+    function setupDropZone(dropId, fileInputId, infoId, nameId, sizeId, warnId, optsId, type) {
+        const drop = document.getElementById(dropId);
+        const fileInput = document.getElementById(fileInputId);
+
+        drop.addEventListener('click', () => { if (!processing) fileInput.click(); });
+        drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('drag-over'); });
+        drop.addEventListener('dragleave', () => drop.classList.remove('drag-over'));
+        drop.addEventListener('drop', (e) => {
+            e.preventDefault();
+            drop.classList.remove('drag-over');
+            if (processing) return;
+            if (e.dataTransfer.files.length > 0) handleFileSelect(e.dataTransfer.files[0], type);
+        });
+        fileInput.addEventListener('change', () => {
+            if (fileInput.files.length > 0) handleFileSelect(fileInput.files[0], type);
+        });
+
+        function handleFileSelect(file, t) {
+            if (t === 'audio') audioFile = file;
+            else compressFile = file;
+
+            document.getElementById(nameId).textContent = file.name;
+            document.getElementById(sizeId).textContent = formatSize(file.size);
+            document.getElementById(infoId).classList.add('visible');
+            document.getElementById(optsId).style.display = 'block';
+
+            const warn = document.getElementById(warnId);
+            if (file.size > 500 * 1024 * 1024) warn.classList.add('visible');
+            else warn.classList.remove('visible');
+
+            // Reset result
+            const resArea = t === 'audio' ? 'res-audio' : 'res-compress';
+            document.getElementById(resArea).classList.remove('visible');
+
+            // Enable button if ffmpeg ready
+            const btnId = t === 'audio' ? 'btn-audio' : 'btn-compress';
+            document.getElementById(btnId).disabled = !ffmpeg || statusBar.className !== 'ready';
+        }
+    }
+
+    setupDropZone('drop-audio', 'file-audio', 'info-audio', 'name-audio', 'size-audio', 'warn-audio', 'opts-audio', 'audio');
+    setupDropZone('drop-compress', 'file-compress', 'info-compress', 'name-compress', 'size-compress', 'warn-compress', 'opts-compress', 'compress');
+
+    // === Audio format change → toggle bitrate row ===
+    document.getElementById('fmt-audio').addEventListener('change', (e) => {
+        document.getElementById('bitrate-row').style.display = e.target.value === 'wav' ? 'none' : 'block';
+    });
+
+    // === Log toggle ===
+    document.querySelectorAll('.log-toggle').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const logEl = btn.nextElementSibling;
+            logEl.classList.toggle('visible');
+            btn.textContent = logEl.classList.contains('visible') ? '詳細ログを非表示' : '詳細ログを表示';
+        });
+    });
+
+    // === Video to Audio Conversion ===
+    document.getElementById('btn-audio').addEventListener('click', async () => {
+        if (!ffmpeg || !audioFile || processing) return;
+        processing = true;
+        activeTab = 'audio';
+        startTime = Date.now();
+
+        const btn = document.getElementById('btn-audio');
+        btn.disabled = true;
+        btn.textContent = '変換中...';
+        document.getElementById('prog-audio').classList.add('visible');
+        document.getElementById('res-audio').classList.remove('visible');
+        document.getElementById('log-audio').textContent = '';
+        document.getElementById('bar-audio').style.width = '0%';
+        document.getElementById('pct-audio').textContent = '0%';
+
+        const fmt = document.getElementById('fmt-audio').value;
+        const bitrate = document.getElementById('bitrate-audio').value;
+        const ext = audioFile.name.split('.').pop() || 'mp4';
+        const inputName = 'input.' + ext;
+        audioOutputName = 'output.' + fmt;
+
+        try {
+            const data = new Uint8Array(await audioFile.arrayBuffer());
+            await ffmpeg.writeFile(inputName, data);
+
+            const args = ['-i', inputName, '-vn'];
+            switch (fmt) {
+                case 'mp3': args.push('-acodec', 'libmp3lame', '-ab', bitrate + 'k'); break;
+                case 'wav': args.push('-acodec', 'pcm_s16le'); break;
+                case 'aac': args.push('-acodec', 'aac', '-ab', bitrate + 'k'); break;
+                case 'ogg': args.push('-acodec', 'libvorbis', '-ab', bitrate + 'k'); break;
+            }
+            args.push(audioOutputName);
+
+            await ffmpeg.exec(args);
+
+            const output = await ffmpeg.readFile(audioOutputName);
+            const mimeMap = { mp3: 'audio/mpeg', wav: 'audio/wav', aac: 'audio/aac', ogg: 'audio/ogg' };
+            audioBlob = new Blob([output.buffer], { type: mimeMap[fmt] || 'application/octet-stream' });
+
+            document.getElementById('res-info-audio').textContent =
+                `変換完了: ${formatSize(audioFile.size)} → ${formatSize(audioBlob.size)}`;
+            document.getElementById('res-audio').classList.add('visible');
+            updateProgress(100);
+
+            // Cleanup
+            await ffmpeg.deleteFile(inputName);
+            await ffmpeg.deleteFile(audioOutputName);
+
+        } catch (err) {
+            console.error('Audio conversion error:', err);
+            document.getElementById('res-info-audio').textContent =
+                '変換に失敗しました。ファイル形式を確認してください。';
+            document.getElementById('res-info-audio').style.background = '#fee2e2';
+            document.getElementById('res-info-audio').style.color = '#991b1b';
+            document.getElementById('res-audio').classList.add('visible');
+            document.getElementById('dl-audio').style.display = 'none';
+        } finally {
+            processing = false;
+            btn.textContent = '変換開始';
+            btn.disabled = false;
+            document.getElementById('dl-audio').style.display = '';
+            document.getElementById('res-info-audio').style.background = '';
+            document.getElementById('res-info-audio').style.color = '';
+        }
+    });
+
+    // === Download audio ===
+    document.getElementById('dl-audio').addEventListener('click', () => {
+        if (!audioBlob) return;
+        const fmt = document.getElementById('fmt-audio').value;
+        const baseName = audioFile.name.replace(/\.[^.]+$/, '');
+        downloadBlob(audioBlob, baseName + '.' + fmt);
+    });
+
+    // === Video Compression ===
+    document.getElementById('btn-compress').addEventListener('click', async () => {
+        if (!ffmpeg || !compressFile || processing) return;
+        processing = true;
+        activeTab = 'compress';
+        startTime = Date.now();
+
+        const btn = document.getElementById('btn-compress');
+        btn.disabled = true;
+        btn.textContent = '圧縮中...';
+        document.getElementById('prog-compress').classList.add('visible');
+        document.getElementById('res-compress').classList.remove('visible');
+        document.getElementById('log-compress').textContent = '';
+        document.getElementById('bar-compress').style.width = '0%';
+        document.getElementById('pct-compress').textContent = '0%';
+
+        const quality = document.querySelector('input[name="quality"]:checked').value;
+        const ext = compressFile.name.split('.').pop() || 'mp4';
+        const inputName = 'input.' + ext;
+        compressOutputName = 'output.mp4';
+
+        const presets = {
+            high:   { crf: '23', maxH: null,  preset: 'medium', audioBitrate: '128k' },
+            medium: { crf: '28', maxH: '720', preset: 'medium', audioBitrate: '96k'  },
+            low:    { crf: '33', maxH: '480', preset: 'fast',   audioBitrate: '64k'  },
+        };
+        const p = presets[quality];
+
+        try {
+            const data = new Uint8Array(await compressFile.arrayBuffer());
+            await ffmpeg.writeFile(inputName, data);
+
+            const args = ['-i', inputName, '-c:v', 'libx264', '-crf', p.crf, '-preset', p.preset];
+            if (p.maxH) {
+                args.push('-vf', `scale=-2:'min(${p.maxH},ih)'`);
+            }
+            args.push('-c:a', 'aac', '-b:a', p.audioBitrate, '-movflags', '+faststart', compressOutputName);
+
+            await ffmpeg.exec(args);
+
+            const output = await ffmpeg.readFile(compressOutputName);
+            compressBlob = new Blob([output.buffer], { type: 'video/mp4' });
+
+            const ratio = ((1 - compressBlob.size / compressFile.size) * 100).toFixed(1);
+            document.getElementById('res-info-compress').textContent =
+                `圧縮完了: ${formatSize(compressFile.size)} → ${formatSize(compressBlob.size)} (${ratio}% 削減)`;
+            document.getElementById('res-compress').classList.add('visible');
+            updateProgress(100);
+
+            await ffmpeg.deleteFile(inputName);
+            await ffmpeg.deleteFile(compressOutputName);
+
+        } catch (err) {
+            console.error('Compression error:', err);
+            document.getElementById('res-info-compress').textContent =
+                '圧縮に失敗しました。ファイル形式を確認してください。';
+            document.getElementById('res-info-compress').style.background = '#fee2e2';
+            document.getElementById('res-info-compress').style.color = '#991b1b';
+            document.getElementById('res-compress').classList.add('visible');
+            document.getElementById('dl-compress').style.display = 'none';
+        } finally {
+            processing = false;
+            btn.textContent = '圧縮開始';
+            btn.disabled = false;
+            document.getElementById('dl-compress').style.display = '';
+            document.getElementById('res-info-compress').style.background = '';
+            document.getElementById('res-info-compress').style.color = '';
+        }
+    });
+
+    // === Download compressed ===
+    document.getElementById('dl-compress').addEventListener('click', () => {
+        if (!compressBlob) return;
+        const baseName = compressFile.name.replace(/\.[^.]+$/, '');
+        downloadBlob(compressBlob, baseName + '_compressed.mp4');
+    });
+
+    function downloadBlob(blob, filename) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+    }
+
+    // === WebAssembly check ===
+    if (typeof WebAssembly === 'undefined') {
+        statusBar.textContent = 'お使いのブラウザはWebAssemblyに対応していません。最新のブラウザをご利用ください。';
+        statusBar.className = 'error';
+    } else {
+        loadFFmpeg();
+    }
+})();
+</script>
+</body>
+</html>
