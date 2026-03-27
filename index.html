@@ -166,7 +166,7 @@
                 <div class="name" id="name-audio"></div>
                 <div class="size" id="size-audio"></div>
             </div>
-            <div class="warning" id="warn-audio">ファイルサイズが大きいため、処理に時間がかかる場合があります。推奨: 500MB以下</div>
+            <div class="warning" id="warn-audio">大きなファイルのため、処理に時間がかかる場合があります</div>
             <div class="options" id="opts-audio" style="display:none;">
                 <div class="option-row">
                     <label for="fmt-audio">出力形式</label>
@@ -218,7 +218,7 @@
                 <div class="name" id="name-compress"></div>
                 <div class="size" id="size-compress"></div>
             </div>
-            <div class="warning" id="warn-compress">ファイルサイズが大きいため、処理に時間がかかる場合があります。推奨: 500MB以下</div>
+            <div class="warning" id="warn-compress">大きなファイルのため、処理に時間がかかる場合があります</div>
             <div class="options" id="opts-compress" style="display:none;">
                 <div class="option-row">
                     <label>画質プリセット</label>
@@ -428,7 +428,7 @@
             document.getElementById(optsId).style.display = 'block';
 
             const warn = document.getElementById(warnId);
-            if (file.size > 500 * 1024 * 1024) warn.classList.add('visible');
+            if (file.size > 1024 * 1024 * 1024) warn.classList.add('visible');
             else warn.classList.remove('visible');
 
             // Reset result
@@ -476,15 +476,18 @@
 
         const fmt = document.getElementById('fmt-audio').value;
         const bitrate = document.getElementById('bitrate-audio').value;
-        const ext = audioFile.name.split('.').pop() || 'mp4';
-        const inputName = 'input.' + ext;
         audioOutputName = 'output.' + fmt;
+        const mountDir = '/input_audio';
+        let mounted = false;
 
         try {
-            const data = new Uint8Array(await audioFile.arrayBuffer());
-            await ffmpeg.writeFile(inputName, data);
+            // Mount file via WORKERFS (no full memory read needed for large files)
+            await ffmpeg.createDir(mountDir);
+            await ffmpeg.mount('WORKERFS', { files: [audioFile] }, mountDir);
+            mounted = true;
+            const inputPath = mountDir + '/' + audioFile.name;
 
-            const args = ['-i', inputName, '-vn'];
+            const args = ['-i', inputPath, '-vn'];
             switch (fmt) {
                 case 'mp3': args.push('-acodec', 'libmp3lame', '-ab', bitrate + 'k'); break;
                 case 'wav': args.push('-acodec', 'pcm_s16le'); break;
@@ -504,9 +507,8 @@
             document.getElementById('res-audio').classList.add('visible');
             updateProgress(100);
 
-            // Cleanup
-            await ffmpeg.deleteFile(inputName);
-            await ffmpeg.deleteFile(audioOutputName);
+            // Cleanup output
+            try { await ffmpeg.deleteFile(audioOutputName); } catch(e) {}
 
         } catch (err) {
             console.error('Audio conversion error:', err);
@@ -517,6 +519,10 @@
             document.getElementById('res-audio').classList.add('visible');
             document.getElementById('dl-audio').style.display = 'none';
         } finally {
+            if (mounted) {
+                try { await ffmpeg.unmount(mountDir); } catch(e) {}
+                try { await ffmpeg.deleteDir(mountDir); } catch(e) {}
+            }
             processing = false;
             btn.textContent = '変換開始';
             btn.disabled = false;
@@ -551,9 +557,9 @@
         document.getElementById('pct-compress').textContent = '0%';
 
         const quality = document.querySelector('input[name="quality"]:checked').value;
-        const ext = compressFile.name.split('.').pop() || 'mp4';
-        const inputName = 'input.' + ext;
         compressOutputName = 'output.mp4';
+        const mountDir = '/input_compress';
+        let mounted = false;
 
         const presets = {
             high:   { crf: '23', maxH: null,  preset: 'medium', audioBitrate: '128k' },
@@ -563,10 +569,13 @@
         const p = presets[quality];
 
         try {
-            const data = new Uint8Array(await compressFile.arrayBuffer());
-            await ffmpeg.writeFile(inputName, data);
+            // Mount file via WORKERFS (no full memory read needed for large files)
+            await ffmpeg.createDir(mountDir);
+            await ffmpeg.mount('WORKERFS', { files: [compressFile] }, mountDir);
+            mounted = true;
+            const inputPath = mountDir + '/' + compressFile.name;
 
-            const args = ['-i', inputName, '-c:v', 'libx264', '-crf', p.crf, '-preset', p.preset];
+            const args = ['-i', inputPath, '-c:v', 'libx264', '-crf', p.crf, '-preset', p.preset];
             if (p.maxH) {
                 args.push('-vf', `scale=-2:'min(${p.maxH},ih)'`);
             }
@@ -583,8 +592,7 @@
             document.getElementById('res-compress').classList.add('visible');
             updateProgress(100);
 
-            await ffmpeg.deleteFile(inputName);
-            await ffmpeg.deleteFile(compressOutputName);
+            try { await ffmpeg.deleteFile(compressOutputName); } catch(e) {}
 
         } catch (err) {
             console.error('Compression error:', err);
@@ -595,6 +603,10 @@
             document.getElementById('res-compress').classList.add('visible');
             document.getElementById('dl-compress').style.display = 'none';
         } finally {
+            if (mounted) {
+                try { await ffmpeg.unmount(mountDir); } catch(e) {}
+                try { await ffmpeg.deleteDir(mountDir); } catch(e) {}
+            }
             processing = false;
             btn.textContent = '圧縮開始';
             btn.disabled = false;
